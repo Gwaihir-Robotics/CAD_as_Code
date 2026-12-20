@@ -1,6 +1,6 @@
 ---
 name: cad-as-code
-description: Build and evolve CAD as version-controlled, parametric FreeCAD generator macros driven by config (YAML / PARAMS dict / spreadsheet), run headless, verified by scripted checks, with regenerable outputs. Load whenever the user asks for a CAD part, fixture, jig, plate, bracket, arbor, or assembly; wants to change a dimension in an existing generator; asks about FreeCAD/OCC scripting; asks how to make CAD work with a coding agent; or wants simplified machine envelopes for factory layout, access clearances, or material-flow interfaces. Also load for config-driven SVG electrical/component visualizations of industrial machinery (PLC/control panels, drives, field I/O and machine utilities), not general electronics or PCB design. Also load before touching any *.FCMacro, output/ or generated/ folder.
+description: Build and evolve CAD as version-controlled, parametric FreeCAD generator macros driven by config (YAML / PARAMS dict / spreadsheet), run headless, verified by scripted checks, with regenerable outputs. Load whenever the user asks for a CAD part, fixture, jig, plate, bracket, arbor, or assembly; wants to change a dimension in an existing generator; asks about FreeCAD/OCC scripting; asks how to make CAD work with a coding agent; wants a mechanical/electrical red-team design review to catch phantom/placeholder motion or actuation gaps before fabrication; or wants simplified machine envelopes for factory layout, access clearances, or material-flow interfaces. Also load for config-driven SVG electrical/component visualizations of industrial machinery (PLC/control panels, drives, field I/O and machine utilities), not general electronics or PCB design. Use for wire harnesses, enclosure reflow, wire labels and illustrated wiring work instructions. Also load before touching any *.FCMacro, output/ or generated/ folder.
 license: MIT
 ---
 
@@ -91,10 +91,37 @@ Every generator ends by printing checks that a human can read as pass/fail
 Print numbers, not adjectives. Do not claim success in prose you have not
 measured.
 
+One parked pose is not a design. For tooling and mechanisms, also run (recipes
+in `reference/verification.md`):
+- **lifecycle sweeps**: workpiece feed, wear/regrind tiers, adjuster travel,
+  `±1°` anti-rotation on non-keyed tools, extraction and overtravel. A parked
+  `0.0 mm³` is one state of many,
+- a **positive-control clash** (a deliberate overlap must report `> 0`) before
+  trusting any global `0.0 mm³` sweep,
+- **per-feature local support** under every aperture, never a whole-plate
+  average,
+- **geometry-coupled sizing**: spring preload and forces from the modeled seat
+  dimensions, not from catalog assumptions,
+- **CAD-derived BOM reconciliation**: modeled solid counts and mount halves
+  against BOM quantities.
+
 ### 4. Iterate on pictures
 Render (`render_views.FCMacro`-style GUI macro, or `saveImage`) and look.
 Map the user's human feedback ("wrong axis", "leg should fold the other way")
 onto parameters. Re-run, re-render, re-check.
+
+**Archive what you looked at.** When you render or screenshot a model to view
+or review it, send that picture to the shared screenshot archive:
+
+    python3 <this skill>/tools/screenshot_archive.py put <image> \
+        --subject <design or SKU> --label <view> --note "<why it was captured>"
+
+One private bucket holds every project, foldered by project, year and month
+and named by UTC timestamp, so a year can be reviewed project by project. Not
+every frame goes up: the ones you inspected to make or check a decision, or
+showed the user, do. It never blocks work: unconfigured it skips, and offline
+it queues for `flush`. See
+[reference/screenshot-archive.md](reference/screenshot-archive.md).
 
 ### Factory-layout exports (when relevant)
 For machine placement, floor plans, service space or material-flow integration,
@@ -115,6 +142,13 @@ project. This mode complements mechanical CAD and uses topology/SVG/browser
 checks rather than FreeCAD solid checks. It does not cover general electronics
 or PCB design.
 
+### Wire harnesses and enclosure reflow
+For point-to-point wiring, cable cores, terminal bridges, prototype-to-production
+panel layout, cut lists, label batches and progressive inspection, use the
+[wire harness module](reference/wire-harness.md). Run the work-instructions
+compiler in harness mode. Keep project photos, terminal schedules and production
+measurements in the consuming project. Use the fictional CNC example for sharing.
+
 ### Illustrated work instructions (when relevant)
 For assembly, weldment fabrication or BOM-linked visual work packages, read
 [reference/work-instructions.md](reference/work-instructions.md). Keep authored
@@ -123,6 +157,49 @@ here. Pin exact source content, separate part numbers from installed instances,
 preserve immutable instruction revisions and build records, and retain unknown
 manufacturing requirements as release-blocking holds. CAD validity alone does
 not release a fabrication procedure.
+
+### Red-team design review (before fabrication or procurement)
+Static `0.0 mm³` interference and valid STEPs only prove parked boxes do not
+overlap; they do not prove a machine can power up, touch the workpiece, change
+over SKUs, or survive an E-stop. Before cutting metal or ordering drives/panels
+for any multi-axis or multi-station assembly, read
+[reference/red-team-review.md](reference/red-team-review.md) and run a
+read-only two-track adversarial review (mechanical/kinematic + electrical/safety)
+plus `python3 <this skill>/tools/red_team_audit.py <audit.json>`:
+- Classify every required DOF as **REAL & ACTUATED**, **PLACEHOLDER ENVELOPE**,
+  or **PHANTOM / MISSING ACTUATION** (`P0` → automatic `HOLD`).
+- Verify positive tool-to-workpiece contact and payload handoff at both source
+  and destination, not just forbidden collisions.
+- Diff fixed welded/machined datums across all SKUs so generators never shift
+  welded steel per SKU instead of using removable adapters.
+- Check cold power-up / fieldbus bootstrap deadlocks, sensor physics across
+  SKUs, gravity/gripper E-stop fail-safe states, bolt-socket access, deck cable
+  penetrations, and post-audit cabinet capacity.
+- Save the review in the consuming project (`docs/design-review-rNNN.md`) and
+  put a `HOLD` banner in the CAD guide until every `P0` is closed.
+
+### Real-STEP FEM verification (when loads matter)
+When a part carries real load (press tooling, cantilevers, thin webs), mesh the
+exported STEP, not a simplified stand-in, and check the load path and the
+centroid moment against hand calculations. Read
+[reference/fem-verification.md](reference/fem-verification.md).
+
+### Visual comparison and evolution explorers (when relevant)
+For diagnostic six-view renders, revision-to-revision comparisons, or a
+standalone offline HTML explorer that steps through a design's evolution, read
+[reference/visual-comparison-explorer.md](reference/visual-comparison-explorer.md).
+
+### Multi-agent CAD work and cross-provider red-teaming
+When several agents build, review or re-check one design, split ownership by
+file, hand off saved `FCStd` and SHA-256 hashes rather than prose claims, and
+put the adversarial review on a reviewer from a different model family. Read
+[reference/multi-agent-cad-workflow.md](reference/multi-agent-cad-workflow.md).
+
+### Procurement, decision logs and vendor release (before anything ships)
+Keep a decision log, keep restricted commercial catalogs and internal pricing
+apart from what a vendor receives, and gate every RFQ or order bundle through
+`python3 <this skill>/tools/check_vendor_release.py`. Read
+[reference/procurement-and-decisions.md](reference/procurement-and-decisions.md).
 
 ### 5. Commit
 - `output/` is gitignored (reproducible via manifest sha); commit the curated
@@ -139,16 +216,38 @@ not release a fabrication procedure.
 - Rails / multi-solid imports scrambled → you overwrote per-solid Placement.
 - FreeCAD shows old geometry after regen → close and reopen the FCStd.
 - Config file grows duplicate headers → your append wasn't idempotent.
+- Static `0.0 mm³` clash passes on a machine that cannot run → you checked only
+  forbidden collisions, not positive contact, real actuation, power-up order,
+  SKU-invariant steel, or E-stop fail-safe states; run the red-team review.
+- Fixed clamps or gibs collide at the first regrind tier → the shim raised the
+  insert into stationary clamps; sweep the wear tiers, not just new tooling.
+- Whole-plate bearing ratio passes but aperture edges sit cantilevered → an
+  oversized backing cutout; audit a narrow band around each aperture.
+- A force or BOM budget passes on paper → it used assumed part dimensions that
+  do not fit the CAD seat, or counts that drifted from the modeled solids and
+  mount halves; derive both from the model.
+- A narrow web is thinner than the minimum ligament → `makeOffset2D` with
+  mitred joins (`join=2`) pushed sharp corners out; measure the section wires.
+- A self-contained gas spring or unverified actuator is specified at high press
+  SPM → check catalog thermal and cycle-rate limits.
+- An internal pricing memo ships with the vendor RFQ → it shared the bundle's
+  filename glob prefix; run `tools/check_vendor_release.py` on the bundle.
 
 ## Bundled references
 - `reference/repo-layout.md` — folder conventions
 - `reference/industrial-electrical-svg.md` — industrial machine power/control topology, layered SVG reviews and verification
+- `reference/red-team-review.md` — two-track adversarial review (phantom motion, power-up deadlocks, SKU drift, E-stop fail-safe states) + `tools/red_team_audit.py`
 - `reference/envelope-exports.md` — lightweight machine/site STEP, layered floor-plan DXF, flow datums and containment checks
 - `reference/output-convention.md` — output/<family>/<SKU>/<rev>/, cad-manifest.json, hybrid git policy
 - `reference/config-schema.md` — YAML/PARAMS/spreadsheet conventions, idempotent writers
 - `reference/freecad-headless.md` — freecadcmd, saving, visibility, STEP I/O, spreadsheets, rendering
 - `reference/occ-workarounds.md` — battle-tested fixes for OCC/FreeCAD edge cases
-- `reference/verification.md` — check patterns with code
+- `reference/verification.md` — check patterns with code, incl. lifecycle sweeps, positive-control clash, per-feature support, BOM reconciliation
+- `reference/fem-verification.md` — real-STEP FEM: meshing the exported solid, load paths, centroid-moment checks
+- `reference/visual-comparison-explorer.md` — diagnostic six-view renders and standalone HTML evolution explorers
+- `reference/multi-agent-cad-workflow.md` — file ownership, hash-pinned handoffs, cross-provider adversarial review
+- `reference/procurement-and-decisions.md` — decision logs, restricted catalogs, vendor confidentiality gate + `tools/check_vendor_release.py`
+- `reference/screenshot-archive.md` — one shared bucket for review screenshots: when to archive, naming, commands, settings
 - `reference/dfm-checklist.md` — sheet metal, casting, machined, printed
 - `templates/` — generator skeleton, config example, verify macro, run script (run `templates/run.sh` to see a PASS)
 - `examples/stator-jig/` — trimmed real example (stator YAML → arbor)

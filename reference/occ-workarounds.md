@@ -115,3 +115,63 @@ doc.recompute(); gear = gf.Shape.copy(); doc.removeObject(gf.Name)
 gear = gear.cut(bore).cut(holes)     # safe
 ```
 Types: gt2 gt3 gt5 gt8 htd3 htd5 htd8.
+
+## 14. `makeOffset2D` mitred corners (`join=2`) protrude past the offset
+With `join=2` (intersection/mitre) a convex corner of interior angle `theta`
+moves out by `offset / sin(theta/2)`, not `offset`: `1.414×` at 90°, `2×` at
+60°, more at acute corners. An offset cutter for a pocket or relief can then
+eat a narrow web the analytical `offset` said was safe. `join=0` (arc) keeps
+every point exactly `offset` away. Say which one you mean, and measure the
+ligament on the real section wires at every Z depth the cutter spans:
+```python
+off = face.makeOffset2D(d, join=0)            # 0 = arc: corners grow by exactly d
+# off = face.makeOffset2D(d, join=2)          # 2 = mitre: 90 deg corner grows by 1.414*d
+off = to_analytic(off)                        # (#2) before cutting and STEP export
+for z in z_levels:                            # every depth the cutter reaches
+    for w in cutter.slice(Vector(0, 0, 1), z):            # the offset cutter, as built
+        for n in neighbour.slice(Vector(0, 0, 1), z):     # adjacent cutter or part outline
+            web = w.distToShape(n)[0]
+            assert web >= min_ligament, "web %.2f < %.2f at z=%.2f" % (web, min_ligament, z)
+```
+When #2's fallback switches join styles to get a valid result, rerun the
+ligament check: the fallback can change the corner geometry.
+
+## 15. `Shape.BoundBox` is padded; use `optimalBoundingBox(False)` for extremes
+`Shape.BoundBox` is a fast enclosing box. It can use display tessellation, add
+shape tolerance, and enclose the control points of curved or rotated surfaces,
+so a rotated cylinder or B-spline can report extremes a few tenths of a mm (or
+more) beyond the real surface. When you report a true physical extreme (ride
+height, overall length, keep-out margin), use the exact box:
+```python
+bb = shape.optimalBoundingBox(False)          # useTriangulation=False: exact geometry
+print("ZMax %.3f (BoundBox %.3f)" % (bb.ZMax, shape.BoundBox.ZMax))
+```
+Keep the fast `BoundBox` for pre-filters (#16), where overstating is safe. Keep
+a deliberately conservative envelope (not the exact box) wherever hardware is
+still unselected and its real extremes are unknown.
+
+## 16. Fast exact pairwise clash sweep: `BoundBox` pre-filter + positive control
+`N*(N-1)/2` B-Rep `common()` calls are slow on a real assembly. Reject pairs
+whose axis-aligned boxes do not touch, then run the exact boolean on the rest.
+Validate the inputs and the method, because a failed or empty shape reports `0`:
+```python
+def clash_sweep(solids, tol=1e-6):
+    for n, s in solids.items():
+        assert s.Solids and s.isValid() and s.Volume > 0, "bad solid %s" % n
+    names, boxes = list(solids), {n: s.BoundBox for n, s in solids.items()}
+    hits, exact = [], 0
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if not boxes[a].intersect(boxes[b]): continue      # cannot overlap
+            exact += 1
+            v = solids[a].common(solids[b]).Volume             # let exceptions raise
+            if v > tol: hits.append((a, b, v))
+    return hits, exact
+
+a = next(iter(solids))                                     # any real part
+probe = dict(solids); probe["_control"] = solids[a].copy()
+probe["_control"].translate(Vector(0.1, 0.1, 0.1))         # avoid coincident faces
+assert any("_control" in (x, y) for x, y, _ in clash_sweep(probe)[0]), "positive control missed"
+```
+Never wrap `common()` in a `try/except` that returns `0.0`. Print how many
+pairs went to the exact check, so a filter that rejects everything is visible.

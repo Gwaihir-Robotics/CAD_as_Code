@@ -61,9 +61,11 @@ reference/
   freecad-headless.md       freecadcmd, saving, GuiDocument.xml, STEP I/O, rendering
   occ-workarounds.md        slice/fuse silhouettes, offsets, slots, cleaned_solid, placement…
   verification.md           residual / interference / symmetry / hole audit / clash / round-trip
+  red-team-review.md        two-track adversarial review: phantom motion, deadlocks, SKU drift, fail-safe states
   envelope-exports.md       lightweight factory STEP, layered floor plans, flow datums and clearances
   work-instructions.md      authored process, grouped bubbles, close-ups, revisions and build records
   dfm-checklist.md          sheet metal, casting, machined, fixtures, interchangeability
+  screenshot-archive.md     one shared private bucket for review screenshots; naming and commands
 docs/
   getting-started.md        newcomer setup, CLI pipeline, outputs, tests and troubleshooting
   decisions/               architecture decisions
@@ -75,6 +77,8 @@ tools/
   verify_instruction_package.py  offline browser, figure/key and artifact-hash checks
   build_records.py         local event import/export mock; no live FactoryOS dependency
   compact_instruction_pdf.py  smaller sharing PDF; original package kept intact
+  screenshot_archive.py    review screenshots → one GCS bucket, by project/year/month; offline outbox; gallery
+  red_team_audit.py        deterministic red-team pre-check (phantom motion, bootstrap deadlocks, SKU drift, fail-safe states)
 requirements-instructions.txt   Python dependencies for instruction tools
 tests/                      renderer checks plus separate fly-pilot integration checks
 templates/

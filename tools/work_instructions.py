@@ -387,6 +387,23 @@ def make_pdf(target,c,ops,P,I,g,identity):
     SimpleDocTemplate(str(target/'work-instructions.pdf'),pagesize=(612,792),rightMargin=40,leftMargin=40,topMargin=35,bottomMargin=40).build(story,onFirstPage=footer,onLaterPages=footer)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('config',type=Path);p.add_argument('--root',type=Path,required=True);p.add_argument('--geometry',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--previous',type=Path);a=p.parse_args()
-    try: print(generate(a.config,a.root,a.geometry,a.out,a.previous))
-    except (ValueError,jsonschema.ValidationError) as e:sys.exit(str(e))
+    parser = argparse.ArgumentParser()
+    parser.add_argument('config', type=Path)
+    parser.add_argument('--root', type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--geometry', type=Path)
+    mode.add_argument('--harness', action='store_true')
+    parser.add_argument('--layout', help='Named harness enclosure layout')
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--previous', type=Path)
+    args = parser.parse_args()
+    if args.layout and not args.harness:
+        parser.error('--layout requires --harness')
+    try:
+        if args.harness:
+            from wire_harness import generate_harness
+            print(generate_harness(args.config,args.root,args.out,args.layout,args.previous))
+        else:
+            print(generate(args.config,args.root,args.geometry,args.out,args.previous))
+    except (ValueError,jsonschema.ValidationError) as exc:
+        sys.exit(str(exc))

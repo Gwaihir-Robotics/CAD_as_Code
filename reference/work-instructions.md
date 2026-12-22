@@ -10,6 +10,10 @@ New to the repository? Start with [Getting started](../docs/getting-started.md)
 for environment setup, the extraction/compilation commands and a guide to the
 generated files. This reference describes the authoring contract in more detail.
 
+For electrical installation, use the [wire harness module](wire-harness.md) through
+this compiler’s `--harness --layout` entry point. Its conductor and bridge operations
+use this same process, BOM, revision and inspection-event contract.
+
 ## Contract and lifecycle
 
 `schemas/build-process-v1.json` validates product/variant/revision, named sources

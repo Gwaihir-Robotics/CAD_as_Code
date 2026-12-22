@@ -1,0 +1,310 @@
+{
+  "schema_version": 1,
+  "product": "three-axis-cnc",
+  "revision": "r001",
+  "status": "draft",
+  "baseline": "Fictional three-axis CNC home-switch harness. Scope ends at the machine junction terminals.",
+  "references": [
+    "connections.txt"
+  ],
+  "panels": {
+    "Cabinet": [
+      [
+        {
+          "tag": "Branch",
+          "width_mm": 28,
+          "height_mm": 24,
+          "terminals": {}
+        },
+        {
+          "tag": "Supply",
+          "width_mm": 34,
+          "height_mm": 24,
+          "terminals": {}
+        },
+        {
+          "tag": "Controller",
+          "width_mm": 32,
+          "height_mm": 24,
+          "terminals": {}
+        }
+      ],
+      [
+        {
+          "tag": "Inputs",
+          "width_mm": 39,
+          "height_mm": 21,
+          "terminals": {
+            "CAB/X:IN": [
+              7,
+              14
+            ],
+            "CAB/Y:IN": [
+              19,
+              14
+            ],
+            "CAB/Z:IN": [
+              31,
+              14
+            ]
+          }
+        },
+        {
+          "tag": "Commons",
+          "width_mm": 39,
+          "height_mm": 21,
+          "terminals": {
+            "CAB/X:COM": [
+              7,
+              14
+            ],
+            "CAB/Y:COM": [
+              19,
+              14
+            ],
+            "CAB/Z:COM": [
+              31,
+              14
+            ]
+          }
+        }
+      ]
+    ],
+    "Junction": [
+      [
+        {
+          "tag": "Home-X",
+          "width_mm": 29,
+          "height_mm": 20,
+          "terminals": {
+            "JCT/X:NO": [
+              8,
+              14
+            ],
+            "JCT/X:C": [
+              21,
+              14
+            ]
+          }
+        },
+        {
+          "tag": "Home-Y",
+          "width_mm": 29,
+          "height_mm": 20,
+          "terminals": {
+            "JCT/Y:NO": [
+              8,
+              14
+            ],
+            "JCT/Y:C": [
+              21,
+              14
+            ]
+          }
+        },
+        {
+          "tag": "Home-Z",
+          "width_mm": 29,
+          "height_mm": 20,
+          "terminals": {
+            "JCT/Z:NO": [
+              8,
+              14
+            ],
+            "JCT/Z:C": [
+              21,
+              14
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  "stock": {
+    "signal-pair": {
+      "kind": "cable",
+      "title": "Two-core signal cable",
+      "cores": {
+        "blue": {
+          "awg": "22",
+          "color": "Blue",
+          "insulation": "PVC"
+        },
+        "white": {
+          "awg": "22",
+          "color": "White",
+          "insulation": "PVC"
+        }
+      }
+    },
+    "common-bridge": {
+      "kind": "jumper",
+      "title": "Three-position commoning bridge"
+    }
+  },
+  "cuts": {
+    "C-X": {
+      "stock": "signal-pair"
+    },
+    "C-Y": {
+      "stock": "signal-pair"
+    },
+    "C-Z": {
+      "stock": "signal-pair"
+    }
+  },
+  "passes": [
+    {
+      "title": "Cabinet terminal bridges",
+      "view": "front",
+      "runs": [
+        {
+          "id": "JB1",
+          "jumper_stock": "common-bridge",
+          "stops": [
+            "CAB/X:COM",
+            "CAB/Y:COM",
+            "CAB/Z:COM"
+          ],
+          "qc": "Verify that all three common positions carry the same bridge and that input positions are clear."
+        }
+      ]
+    },
+    {
+      "title": "Between cabinet and machine junction",
+      "view": "front",
+      "runs": [
+        {
+          "id": "X-IN",
+          "cut": "C-X",
+          "core": "blue",
+          "stops": [
+            "CAB/X:IN",
+            "JCT/X:NO"
+          ],
+          "qc": "Match the wire ID at both ends and read back both terminal markings."
+        },
+        {
+          "id": "Y-IN",
+          "cut": "C-Y",
+          "core": "blue",
+          "stops": [
+            "CAB/Y:IN",
+            "JCT/Y:NO"
+          ],
+          "qc": "Match the wire ID at both ends and read back both terminal markings."
+        },
+        {
+          "id": "Z-IN",
+          "cut": "C-Z",
+          "core": "blue",
+          "stops": [
+            "CAB/Z:IN",
+            "JCT/Z:NO"
+          ],
+          "qc": "Match the wire ID at both ends and read back both terminal markings."
+        }
+      ]
+    },
+    {
+      "title": "Between cabinet and machine junction",
+      "view": "front",
+      "runs": [
+        {
+          "id": "X-COM",
+          "cut": "C-X",
+          "core": "white",
+          "stops": [
+            "CAB/X:COM",
+            "JCT/X:C"
+          ],
+          "qc": "Match the wire ID at both ends and read back both terminal markings."
+        },
+        {
+          "id": "Y-COM",
+          "cut": "C-Y",
+          "core": "white",
+          "stops": [
+            "CAB/Y:COM",
+            "JCT/Y:C"
+          ],
+          "qc": "Match the wire ID at both ends and read back both terminal markings."
+        },
+        {
+          "id": "Z-COM",
+          "cut": "C-Z",
+          "core": "white",
+          "stops": [
+            "CAB/Z:COM",
+            "JCT/Z:C"
+          ],
+          "qc": "Match the wire ID at both ends and read back both terminal markings."
+        }
+      ]
+    }
+  ],
+  "layouts": {
+    "prototype": {
+      "panels": {
+        "Cabinet": {
+          "width_mm": 98,
+          "height_mm": 136,
+          "margin_mm": 9,
+          "gap_mm": 8
+        },
+        "Junction": {
+          "width_mm": 116,
+          "height_mm": 90,
+          "margin_mm": 9,
+          "gap_mm": 8
+        }
+      },
+      "views": {
+        "front": {
+          "drawing": {
+            "panels": [
+              "Cabinet",
+              "Junction"
+            ]
+          }
+        }
+      },
+      "lengths_mm": {
+        "C-X": 410,
+        "C-Y": 420,
+        "C-Z": 430
+      }
+    },
+    "production": {
+      "panels": {
+        "Cabinet": {
+          "width_mm": 156,
+          "height_mm": 136,
+          "margin_mm": 9,
+          "gap_mm": 8
+        },
+        "Junction": {
+          "width_mm": 116,
+          "height_mm": 90,
+          "margin_mm": 9,
+          "gap_mm": 8
+        }
+      },
+      "views": {
+        "front": {
+          "drawing": {
+            "panels": [
+              "Cabinet",
+              "Junction"
+            ]
+          }
+        }
+      },
+      "lengths_mm": {
+        "C-X": null,
+        "C-Y": null,
+        "C-Z": null
+      }
+    }
+  }
+}

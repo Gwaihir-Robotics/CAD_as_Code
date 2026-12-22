@@ -1,0 +1,2 @@
+Fictional three-axis CNC training circuit, drawing example 01.
+Each X, Y and Z cabinet input connects to NO on the matching home-switch junction. Each cabinet common connects to C on the same axis. The three adjacent cabinet common terminals accept one accessory bridge. Each axis uses one two-core cable. The prototype cut lengths are sample measurements. Production lengths are pending.

@@ -19,6 +19,11 @@ run, and the path from an existing assembly to illustrated instructions.
 The command-line tools can also be used without an agent.
 
 - **Generate a part:** start with the [template](#try-the-template-needs-freecad-1x).
+- **Check a part before you print or order it:** run the sections for its
+  process in the [DFM checklist](reference/dfm-checklist.md), using the check
+  code in [verification.md](reference/verification.md). The
+  [red-team audit](reference/red-team-review.md#automated-pre-check-tool)
+  turns the results into `PASS` or `HOLD`.
 - **View an instruction package:** copy the whole revision folder and open
   `index.html` or `work-instructions.pdf`; no CAD software or server is needed.
 - **Author assembly/fabrication instructions:** follow the
@@ -60,11 +65,11 @@ reference/
   config-schema.md          YAML vs PARAMS vs spreadsheet; idempotent writers
   freecad-headless.md       freecadcmd, saving, GuiDocument.xml, STEP I/O, rendering
   occ-workarounds.md        slice/fuse silhouettes, offsets, slots, cleaned_solid, placement…
-  verification.md           residual / interference / symmetry / hole audit / clash / round-trip
-  red-team-review.md        two-track adversarial review: phantom motion, deadlocks, SKU drift, fail-safe states
+  verification.md           residual / interference / one solid / hole audit / clash / print supports / insertion path
+  red-team-review.md        two-track adversarial review: phantom motion, deadlocks, SKU drift, fail-safe states, DFM
   envelope-exports.md       lightweight factory STEP, layered floor plans, flow datums and clearances
   work-instructions.md      authored process, grouped bubbles, close-ups, revisions and build records
-  dfm-checklist.md          sheet metal, casting, machined, fixtures, interchangeability
+  dfm-checklist.md          release gate: 3D printing, casting, sheet metal, milling, turning, mechanisms, ordering
   screenshot-archive.md     one shared private bucket for review screenshots; naming and commands
 docs/
   getting-started.md        newcomer setup, CLI pipeline, outputs, tests and troubleshooting
@@ -78,7 +83,7 @@ tools/
   build_records.py         local event import/export mock; no live FactoryOS dependency
   compact_instruction_pdf.py  smaller sharing PDF; original package kept intact
   screenshot_archive.py    review screenshots → one GCS bucket, by project/year/month; offline outbox; gallery
-  red_team_audit.py        deterministic red-team pre-check (phantom motion, bootstrap deadlocks, SKU drift, fail-safe states)
+  red_team_audit.py        deterministic red-team pre-check (phantom motion, bootstrap deadlocks, SKU drift, fail-safe states, DFM)
 requirements-instructions.txt   Python dependencies for instruction tools
 tests/                      renderer checks plus separate fly-pilot integration checks
 templates/

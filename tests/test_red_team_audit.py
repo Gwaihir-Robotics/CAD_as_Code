@@ -314,5 +314,168 @@ class TestToolingAudit(unittest.TestCase):
                          {"fem_source", "fem_lower_bound_support", "fem_mesh_convergence"})
 
 
+class TestManufacturingAudit(unittest.TestCase):
+    # The first row of each section sits exactly on its limit.
+    clean = {
+        "print_parts": [
+            {"name": "bearing cap", "supports_enabled": False, "flat_ceiling_off_bed_mm2": 20.0,
+             "fiber_filled": True, "layer_height_mm": 0.16, "solids_count": 1, "z_layer_tension_or_bending": False},
+            {"name": "mounting tab", "supports_enabled": True, "flat_ceiling_off_bed_mm2": 410.0,
+             "fiber_filled": False, "layer_height_mm": 0.10, "solids_count": 1, "z_layer_tension_or_bending": False},
+        ],
+        "assembly_paths": [
+            {"name": "return spring", "entry_clearance_mm": 0.01, "trapped_between_welds": False},
+        ],
+        "sheet_metal_datums": [
+            {"name": "end stop", "uses_unadjusted_bend_as_stop": True, "required_tol_mm": 0.76, "bend_stack_mm": 0.76},
+            {"name": "jack-screw stop", "uses_unadjusted_bend_as_stop": False},
+        ],
+        "envelope_checks": [{"name": "clamp slide", "fitting_envelopes_discarded": False}],
+        "elastomers": [
+            {"name": "jaw band", "provides_return_force": True, "free_id_mm": 49.9, "groove_od_mm": 50.0},
+            {"name": "dust seal", "provides_return_force": False},
+        ],
+        "procurement_netting": [{"name": "valve order", "netted_against_owned_stock": True}],
+    }
+
+    def audit_row(self, section: str, **changes) -> dict:
+        """Audit the section's limit row alone, with some fields changed."""
+        row = {**self.clean[section][0], **changes}
+        return rta.audit({"dfm_manufacturing": {section: [row]}})
+
+    def test_omitted_or_empty_section_preserves_result(self) -> None:
+        broken = clean_fixture()
+        broken["actuators"][1]["failsafe"] = "none"
+        broken["dc_fuse_branches"][1]["load_roles"].append("field_sensor")
+        for spec in ({}, clean_fixture(), broken):
+            expected = rta.audit(spec, release_gate=True)
+            self.assertEqual(set(expected), {"verdict", "release_gate", "counts", "motion_summary", "findings"})
+            for empty in ({}, None, {section: [] for section in self.clean}):
+                with self.subTest(spec=len(spec), empty=empty):
+                    self.assertEqual(rta.audit({**spec, "dfm_manufacturing": empty}, release_gate=True), expected)
+
+    def test_clean_rows_at_limits_preserve_machine_result(self) -> None:
+        self.assertEqual(set(self.clean), set(rta.MANUFACTURING_CHECKS))
+        spec = clean_fixture()
+        expected = rta.audit(spec, release_gate=True)
+        spec["dfm_manufacturing"] = self.clean
+        self.assertEqual(rta.audit(spec, release_gate=True), expected)
+
+    def test_each_rule_fires_alone_with_its_severity(self) -> None:
+        for section, changes, severity, check in [
+            ("print_parts", {"flat_ceiling_off_bed_mm2": 20.1}, "P0", "print_flat_ceiling"),
+            ("print_parts", {"flat_ceiling_off_bed_mm2": 8, "max_unsupported_flat_mm2": 0}, "P0", "print_flat_ceiling"),
+            ("print_parts", {"layer_height_mm": 0.10}, "P0", "print_fiber_layer_height"),
+            ("print_parts", {"solids_count": 2}, "P0", "print_solid_count"),
+            ("print_parts", {"solids_count": 0}, "P0", "print_solid_count"),
+            ("print_parts", {"z_layer_tension_or_bending": True}, "P1", "print_layer_load"),
+            ("assembly_paths", {"entry_clearance_mm": 0}, "P0", "assembly_entry_clearance"),
+            ("assembly_paths", {"entry_clearance_mm": -2.5}, "P0", "assembly_entry_clearance"),
+            ("assembly_paths", {"trapped_between_welds": True}, "P0", "assembly_trapped"),
+            ("sheet_metal_datums", {"required_tol_mm": 0.2}, "P0", "bend_used_as_stop"),
+            ("envelope_checks", {"fitting_envelopes_discarded": True, "moving_axis": True}, "P0", "envelope_discarded"),
+            ("envelope_checks", {"fitting_envelopes_discarded": True, "moving_axis": False}, "P1", "envelope_discarded"),
+            ("elastomers", {"free_id_mm": 50.0}, "P0", "elastomer_return_force"),
+            ("elastomers", {"free_id_mm": 52}, "P0", "elastomer_return_force"),
+            ("procurement_netting", {"netted_against_owned_stock": False}, "P1", "order_not_netted"),
+        ]:
+            with self.subTest(section=section, changes=changes):
+                result = self.audit_row(section, **changes)
+                self.assertEqual([(f["severity"], f["check"], f["subject"]) for f in result["findings"]],
+                                 [(severity, check, self.clean[section][0]["name"])])
+                self.assertEqual(result["verdict"], "HOLD" if severity == "P0" else "PASS")
+
+    def test_rules_do_not_fire_where_they_do_not_apply(self) -> None:
+        for section, changes in [
+            ("print_parts", {"flat_ceiling_off_bed_mm2": 35, "max_unsupported_flat_mm2": 40}),
+            ("print_parts", {"flat_ceiling_off_bed_mm2": 900, "supports_enabled": True}),
+            ("print_parts", {"layer_height_mm": 0.10, "fiber_filled": False}),
+            ("sheet_metal_datums", {"required_tol_mm": 0.1, "uses_unadjusted_bend_as_stop": False}),
+            ("elastomers", {"free_id_mm": 60, "provides_return_force": False}),
+        ]:
+            with self.subTest(section=section, changes=changes):
+                self.assertEqual(self.audit_row(section, **changes)["findings"], [])
+
+    def test_one_row_reports_every_fault(self) -> None:
+        result = self.audit_row("print_parts", flat_ceiling_off_bed_mm2=163.4, layer_height_mm=0.1,
+                                solids_count=3, z_layer_tension_or_bending=True)
+        self.assertEqual(result["counts"], {"P0": 3, "P1": 1, "P2": 0})
+        result = self.audit_row("assembly_paths", entry_clearance_mm=-1, trapped_between_welds=True)
+        self.assertEqual(result["counts"], {"P0": 2, "P1": 0, "P2": 0})
+
+    def test_unreadable_evidence_is_reported_instead_of_passing(self) -> None:
+        for section, field, value in [
+            ("print_parts", "supports_enabled", None),
+            ("print_parts", "max_unsupported_flat_mm2", None),
+            ("print_parts", "fiber_filled", "PETG-CF"),
+            ("print_parts", "layer_height_mm", None),
+            ("print_parts", "solids_count", True),
+            ("print_parts", "z_layer_tension_or_bending", None),
+            ("assembly_paths", "entry_clearance_mm", None),
+            ("assembly_paths", "trapped_between_welds", "no"),
+            ("sheet_metal_datums", "uses_unadjusted_bend_as_stop", None),
+            ("sheet_metal_datums", "bend_stack_mm", None),
+            ("envelope_checks", "fitting_envelopes_discarded", None),
+            ("elastomers", "provides_return_force", 1),
+            ("elastomers", "groove_od_mm", None),
+            ("procurement_netting", "netted_against_owned_stock", "yes"),
+        ]:
+            with self.subTest(section=section, field=field, value=value):
+                findings = self.audit_row(section, **{field: value})["findings"]
+                self.assertEqual([(f["severity"], f["check"]) for f in findings], [("P1", "dfm_evidence_missing")])
+                self.assertIn(field, findings[0]["message"])
+
+    def test_print_support_gate_fails_closed(self) -> None:
+        for changes in [
+            {"supports_enabled": "0", "flat_ceiling_off_bed_mm2": 410},  # slicer profiles store "0", which is truthy
+            {"supports_enabled": None, "flat_ceiling_off_bed_mm2": 410},
+            {"flat_ceiling_off_bed_mm2": None},  # supports off, overhang audit never run
+            {"flat_ceiling_off_bed_mm2": float("nan")},
+            {"flat_ceiling_off_bed_mm2": 410, "max_unsupported_flat_mm2": "any"},  # falls back to the default limit
+        ]:
+            with self.subTest(changes=changes):
+                result = self.audit_row("print_parts", **changes)
+                self.assertEqual(result["verdict"], "HOLD")
+                self.assertEqual([(f["severity"], f["check"]) for f in result["findings"]],
+                                 [("P0", "print_flat_ceiling"), ("P1", "dfm_evidence_missing")])
+        # A row that says nothing about supports is an evidence gap, not a demonstrated defect.
+        result = self.audit_row("print_parts", supports_enabled=None, flat_ceiling_off_bed_mm2=None)
+        self.assertEqual(result["counts"], {"P0": 0, "P1": 1, "P2": 0})
+
+    def test_misspelled_names_do_not_pass_silently(self) -> None:
+        row = dict(self.clean["print_parts"][0], fibre_filled=True, layer_height_mm=0.1)
+        del row["fiber_filled"]
+        findings = rta.audit({"dfm_manufacturing": {
+            "print_parts": row, "elastomer": [{"name": "jaw band"}], "note": "first article",
+        }})["findings"]
+        self.assertEqual([(f["check"], f["subject"]) for f in findings],
+                         [("dfm_evidence_missing", "bearing cap"), ("dfm_unknown_section", "elastomer")])
+        self.assertIn("fiber_filled", findings[0]["message"])
+
+    def test_rows_without_a_name_stay_identifiable(self) -> None:
+        orders = [{"id": "PO-1", "netted_against_owned_stock": False}, {"netted_against_owned_stock": False}]
+        findings = rta.audit({"dfm_manufacturing": {"procurement_netting": orders}})["findings"]
+        self.assertEqual([f["subject"] for f in findings], ["PO-1", "procurement_netting[1]"])
+
+    def test_cli_holds_on_p0_and_strict_fails_on_p1(self) -> None:
+        import contextlib
+        import io
+
+        def run(section: str, *flags: str, **changes) -> tuple[int, str]:
+            spec = {**clean_fixture(), "dfm_manufacturing": {section: {**self.clean[section][0], **changes}}}
+            with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()) as out:
+                path = Path(td) / "audit.json"
+                path.write_text(json.dumps(spec), encoding="utf-8")
+                return rta.main([str(path), *flags]), out.getvalue()
+
+        code, text = run("print_parts", flat_ceiling_off_bed_mm2=163.4)
+        self.assertEqual(code, 1)
+        self.assertIn("VERDICT: HOLD", text)
+        self.assertIn("[P0] print_flat_ceiling (bearing cap)", text)
+        self.assertEqual(run("procurement_netting")[0], 0)
+        self.assertEqual(run("procurement_netting", netted_against_owned_stock=False)[0], 0)
+        self.assertEqual(run("procurement_netting", "--strict", netted_against_owned_stock=False)[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

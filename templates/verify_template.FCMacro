@@ -8,7 +8,7 @@ GEN = os.environ.get("OUT_DIR", os.path.join(os.path.dirname(os.path.abspath(__f
 bad = 0
 for step in sorted(glob.glob(os.path.join(GEN, "**", "*.step"), recursive=True)):
     s = Part.read(step)
-    ok = bool(s.Solids) and s.isValid()
+    ok = len(s.Solids) == 1 and s.isValid()
     print("%-60s solids=%d valid=%s vol=%.0f" % (os.path.relpath(step, GEN), len(s.Solids), s.isValid(), s.Volume))
     bad += not ok
 print("verify: %d bad" % bad)

@@ -120,6 +120,10 @@ an acceptance summary.
    - Verify moving-axis cable chains, bend radii, and any rotary union / slip
      ring actually have routed media paths — never draw a solid cylinder
      labeled "rotary union" with no ports or hoses.
+   - Verify every cable on a moving axis is flex-rated (10-million-cycle class)
+     at the bend radius drawn, and that the clash sweep kept its fittings,
+     switches and cables. A sweep of bare bodies passes, then a fitting hits the
+     frame.
 
 6. **Stiffness, wear, refill cadence & service access**
    - Run hand-calc deflection sanity checks on cantilevered arms, portals, and
@@ -164,6 +168,19 @@ an acceptance summary.
       a part which does not physically fit its CAD seat, or BOM quantities that
       differ from the modeled solid count or mount halves.
 
+12. **Manufacturing, print-support and assembly gates**
+    - Run [dfm-checklist.md](dfm-checklist.md) for every process the design
+      uses. Check the exported STEP and the sliced file, not the builder's log:
+      solid count, flat ceilings off the bed in the print pose, fiber-filled
+      layer height, load across layers, and walls left after reaming or
+      countersinking.
+    - Assemble it in order. Each part has to pass its entry with everything
+      fitted before it in place, and nothing may be welded in at both ends.
+    - Ask what moves each mechanism back, and what sets each locating face. A
+      slack O-ring and a plain bent fold are not answers.
+    - Compare every open order with the current export: revision, STEP hash,
+      stock already owned and pack size.
+
 ## Track B — Electrical, actuation, controls & safety checklist
 
 1. **Cold power-up & fieldbus bootstrap deadlock check**
@@ -173,6 +190,9 @@ an acceptance summary.
      power depends on that same contactor.
    - Check fault recovery: watchdog trip, controller reboot, or branch-fuse
      blow must never strand the machine in an unrecoverable dark-bus state.
+   - Check what every drive digital output does at power-up, before the
+     controller writes to it. Factory mappings report Ready or Fault and will
+     fire a valve wired to them; remap or mask them before connecting valves.
 
 2. **Config-to-BOM actuator reconciliation**
    - Every `*_travel_mm`, `*_stroke_mm`, `*_angle_deg`, or station motion in
@@ -193,11 +213,15 @@ an acceptance summary.
 4. **Safety architecture & pneumatic fail-safe states**
    - Walk through E-stop, guard open, light-curtain trip, and sudden power loss
      at **every phase of the cycle** (including mid-index and mid-transfer):
-     - Vertical pneumatic lifts must not drop into moving axes (use 5/3
-       exhaust-center valves, pilot-operated check valves, and/or rod locks).
+     - Vertical pneumatic lifts must not drop into moving axes (use a rod lock,
+       or pilot-operated check valves fed by a 5/3 exhaust-center valve; that
+       valve on its own vents both ports and lets the load fall).
      - Grippers carrying parts must not release on air dump (use spring-closed
        or self-locking grippers on a separate hold zone or detented valves).
      - Monostable valves must not cause unexpected motion on safety reset.
+     - Air loss and air return are separate cases from an E-stop. A
+       spring-return valve throws its blade or clamp to the rest end; a
+       double-solenoid valve holds its last position only while there is air.
      - Process energy (adhesive dispense, heaters, lasers) must be gated off in
        a stop.
    - Verify the safety relay or safety controller actually has the inputs,
@@ -215,6 +239,8 @@ an acceptance summary.
    - Re-check panel rail width, drive row width, breaker count, PE bank,
      Ethernet switch ports, 24 VDC load, and mains ampacity against the **post-
      audit actuator count**, not the under-counted concept count.
+   - Verify an overcurrent device sits ahead of every power supply, and that
+     each PE conductor is sized from that breaker, not from the load.
    - Verify terminal-to-duct wire-entry clearance (top/bottom entry terminals
      need real bend space, not `< 5 mm` gaps) and vendor convection clearances.
    - Verify the electrical cabinet is an actual tool-secured or interlocked
@@ -274,9 +300,9 @@ It catches five recurring failure modes automatically:
    loads with field sensors, or any `P0` / placeholder axis present when
    checking `--release-gate`.
 
-Five optional manifest sections extend the audit to tooling and sizing
-evidence. A manifest that omits a section is not checked for it; a section that
-is present is checked:
+Six optional manifest sections extend the audit to tooling, sizing and
+manufacturing evidence. A manifest that omits a section is not checked for it; a
+section that is present is checked:
 
 | Key | What it records | What the audit flags |
 |---|---|---|
@@ -285,17 +311,54 @@ is present is checked:
 | `geometry_coupled_sizing` | Per element: `free_length_mm`, `seat_closed_mm`, `working_stroke_mm`, `rate_n_per_mm`, `count`, `required_force_n`, optional `exit_travel_mm`, `max_deflection_pct` / `max_deflection_mm` | `P0` for no open preload, exit force below required, or over-deflection |
 | `per_feature_support` | `min_local_support_pct`, `required_min_pct`, `failing_features`, `total_features`, optional `whole_area_avg_pct` | `P0` for any failing feature, and says when the whole-area average masked it |
 | `fem_integrity` | `force_balance_err_pct`, load/reaction centroid errors, `load_path_modeled`, `source`, `lower_bound_support_checked`, `mesh_converged` | `P0` for force balance over `±0.1%`, a centroid error over `0.5 mm`, or an omitted load path; `P1` when the source is not `exported_step`, or the lower-bound support or mesh convergence check is missing |
+| `dfm_manufacturing` | Print, assembly, sheet-metal, envelope, elastomer and order rows, listed below | `P0` or `P1` by row type |
+
+`dfm_manufacturing` records the results of the
+[DFM checklist](dfm-checklist.md). Each key takes one row or a list of rows, and
+every row gets a `name`:
+
+| Key | Fields | What the audit flags |
+|---|---|---|
+| `print_parts` | `supports_enabled`, `flat_ceiling_off_bed_mm2`, `solids_count`, `fiber_filled`, `z_layer_tension_or_bending`; `layer_height_mm` when fiber-filled; optional `max_unsupported_flat_mm2` (default `20`) | `P0` for more flat ceiling than the limit unless supports are confirmed on, for supports off with the ceiling never measured, for fiber-filled layers under `0.16 mm`, or for a solid count other than `1`; `P1` for load across the layers |
+| `assembly_paths` | `entry_clearance_mm`, `trapped_between_welds` | `P0` for an entry clearance `<= 0`, or a part trapped between welds |
+| `sheet_metal_datums` | `uses_unadjusted_bend_as_stop`, `required_tol_mm`, `bend_stack_mm` | `P0` when the tolerance is tighter than the bend stack |
+| `envelope_checks` | `fitting_envelopes_discarded`, `moving_axis` | `P0` on a moving axis, `P1` otherwise |
+| `elastomers` | `provides_return_force`, `free_id_mm`, `groove_od_mm` | `P0` when `free_id_mm >= groove_od_mm`, so nothing is stretched |
+| `procurement_netting` | `netted_against_owned_stock` | `P1` when false |
+
+```json
+{"dfm_manufacturing": {
+  "print_parts": [
+    {"name": "idler bracket", "supports_enabled": true, "flat_ceiling_off_bed_mm2": 163.2,
+     "max_unsupported_flat_mm2": 0, "fiber_filled": true, "layer_height_mm": 0.2,
+     "solids_count": 1, "z_layer_tension_or_bending": false}],
+  "assembly_paths": [
+    {"name": "lift cylinder", "entry_clearance_mm": 0.6, "trapped_between_welds": false}]
+}}
+```
+
+- Leave out a key that does not apply. In a row that is present, a missing field
+  or one of the wrong type is a `P1`, and so is a misspelled key. A slicer's
+  `"0"` is a string, not `false`.
+- Use `max_unsupported_flat_mm2: 0` for an annular ledge. The `support_gate()`
+  recipe in
+  [verification.md](verification.md#overhang-audit-and-print-support-gate) fills
+  this in.
+- For SLS and MJF record `supports_enabled: true`: the powder holds the part up.
 
 `tools/red_team_audit.py` and its tests are the source of truth for field names.
 
 ## Severity levels
 
 - **P0 (Release blocker):** Phantom motion, power-up deadlock, workpiece miss
-  or handoff clash, SKU-shifting welded steel, safety/E-stop drop hazard, or
-  contradictory ownership. Automatically sets review verdict to `HOLD`.
+  or handoff clash, SKU-shifting welded steel, safety/E-stop drop hazard,
+  contradictory ownership, or a part that cannot be made or assembled as drawn
+  (unsupported ceiling, loose solid, trapped cylinder). Automatically sets
+  review verdict to `HOLD`.
 - **P1 (Major gap):** Fastener clash, missing deck/bulkhead cable cutouts,
   cabinet/power/I/O overflow, unbuildable wire-entry clearance, missing cooling
-  or enclosure rating, unsustainable refill cadence.
+  or enclosure rating, unsustainable refill cadence, printed part loaded across
+  its layers, order not netted against owned stock.
 - **P2 (Detail hold):** Stale documentation, unverified vendor dimensions,
   missing cable/shield hardware, cosmetic or audit-script improvements.
 

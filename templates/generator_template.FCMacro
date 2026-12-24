@@ -15,7 +15,7 @@ Outputs follow reference/output-convention.md:
 
 FRAME: part axis = +Z, base disc bottom at Z=0, all dims mm.
 """
-import os, re, zipfile, json, hashlib, datetime, glob, shutil
+import os, re, sys, zipfile, json, hashlib, datetime, glob, shutil
 import FreeCAD as App
 import Part
 from FreeCAD import Vector
@@ -104,7 +104,8 @@ def verify(solid, info, cfg):
     exp = 3.14159265 * (info["arbor_od"] / 2) ** 2 * cfg["stack_length"]
     print("  arbor OD             %.3f (bore %.2f - clr)" % (info["arbor_od"], cfg["inner_diameter"]))
     print("  volume               %.0f mm^3 (body alone ~%.0f)" % (solid.Volume, exp)); ok &= solid.Volume > exp
-    print("  is solid / valid     %s / %s" % (bool(solid.Solids), solid.isValid())); ok &= bool(solid.Solids) and solid.isValid()
+    print("  is solid / valid     %s / %s (solids=%d)" % (len(solid.Solids) == 1, solid.isValid(), len(solid.Solids)))
+    ok &= len(solid.Solids) == 1 and solid.isValid()
     return ok
 
 # ---------------------------------------------------------------- save
@@ -143,7 +144,7 @@ def main():
     back = Part.read(step)
     dv = abs(back.Volume - solid.Volume)
     print("  STEP round-trip      solids=%d dV=%.4f" % (len(back.Solids), dv))
-    result = "PASS" if ok and back.Solids else "FAIL"
+    result = "PASS" if ok and len(back.Solids) == 1 and back.isValid() else "FAIL"
 
     manifest = {
         "format": "cad-manifest", "schemaVersion": 1,
@@ -167,5 +168,7 @@ def main():
         shutil.copy2(os.path.join(rev_dir, "cad-manifest.json"), os.path.join(dst, ident + ".manifest.json"))
         print("  exported -> %s" % dst)
     print("RESULT %s -> %s" % (result, os.path.relpath(rev_dir)))
+    sys.stdout.flush()          # freecadcmd exits without flushing on sys.exit
+    sys.exit(0 if result == "PASS" else 1)
 
 main()

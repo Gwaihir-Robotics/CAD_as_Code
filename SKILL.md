@@ -1,6 +1,6 @@
 ---
 name: cad-as-code
-description: Build and evolve CAD as version-controlled, parametric FreeCAD generator macros driven by config (YAML / PARAMS dict / spreadsheet), run headless, verified by scripted checks, with regenerable outputs. Load whenever the user asks for a CAD part, fixture, jig, plate, bracket, arbor, or assembly; wants to change a dimension in an existing generator; asks about FreeCAD/OCC scripting; asks how to make CAD work with a coding agent; wants a mechanical/electrical red-team design review to catch phantom/placeholder motion or actuation gaps before fabrication; or wants simplified machine envelopes for factory layout, access clearances, or material-flow interfaces. Also load for config-driven SVG electrical/component visualizations of industrial machinery (PLC/control panels, drives, field I/O and machine utilities), not general electronics or PCB design. Use for wire harnesses, enclosure reflow, wire labels and illustrated wiring work instructions. Also load before touching any *.FCMacro, output/ or generated/ folder.
+description: Build and evolve CAD as version-controlled, parametric FreeCAD generator macros driven by config, run headless, verified by scripted checks, with regenerable outputs. Load whenever the user asks for a CAD part, fixture, jig, plate, bracket, arbor, or assembly; wants to change a dimension in an existing generator; asks about FreeCAD/OCC scripting; asks how to make CAD work with a coding agent; wants a DFM or 3D-print support check before printing or ordering; wants a mechanical/electrical red-team review to catch phantom motion or actuation gaps before fabrication; or wants simplified machine envelopes for factory layout, access clearances, or material-flow interfaces. Also load for config-driven SVG electrical/component visualizations of industrial machinery (PLC/control panels, drives, field I/O, utilities), not general electronics or PCB design. Use for wire harnesses, enclosure reflow, wire labels and illustrated wiring work instructions. Load before touching any *.FCMacro, output/ or generated/ folder.
 license: MIT
 ---
 
@@ -77,7 +77,9 @@ Only then write the generator.
   resolved params (`reference/output-convention.md`). Write `GuiDocument.xml`
   so headless saves open visible. Delete-and-recreate objects; `purgeTouched()`.
 - Follow `reference/occ-workarounds.md` when booleans/offsets/STEP misbehave.
-- Encode DFM as parameters/rules, not prose (`reference/dfm-checklist.md`).
+- Choose the process first and read its section of `reference/dfm-checklist.md`
+  before setting walls, bends, threads or print orientation. Encode DFM as
+  parameters/rules, not prose.
 
 ### 3. Verify — non-negotiable
 Every generator ends by printing checks that a human can read as pass/fail
@@ -87,9 +89,12 @@ Every generator ends by printing checks that a human can read as pass/fail
 - symmetry residual when a part is claimed L/R-interchangeable,
 - expected-hole audit (cylindrical faces at expected XY/Ø),
 - fixture/keep-out clash per SKU,
-- STEP round-trip is a solid.
+- exactly one solid per fabricated part, and again after the STEP round-trip,
+- flat ceilings off the bed in the print pose, for every printed part,
+- a clear insertion path for every part that goes inside another.
 Print numbers, not adjectives. Do not claim success in prose you have not
-measured.
+measured. `freecadcmd` exits `0` even after a failed `assert`, so end each macro
+with the `run()` wrapper from `reference/verification.md`, which exits `1`.
 
 One parked pose is not a design. For tooling and mechanisms, also run (recipes
 in `reference/verification.md`):
@@ -158,6 +163,22 @@ preserve immutable instruction revisions and build records, and retain unknown
 manufacturing requirements as release-blocking holds. CAD validity alone does
 not release a fabrication procedure.
 
+### DFM and print-support gate (before slicing, quoting or ordering)
+A clean solid can still be impossible to print, bend, cast or put together.
+Before a part reaches a slicer, a vendor or a cart, run the sections of
+[reference/dfm-checklist.md](reference/dfm-checklist.md) for its process:
+- **Printed:** every print-prep script measures `flat_ceiling_off_bed_mm2` in
+  the print pose, and refuses `enable_support=0` over a flat ceiling or an
+  annular ledge. Fiber-filled filament uses 0.16–0.20 mm layers, never 0.10 mm.
+- **Cast, bent or machined:** check the limits for that process. A plain bent
+  fold is never a sub-millimetre stop.
+- **Assembled:** prove each part can reach its seat and come out again, and
+  never weld a cylinder in at both ends.
+- **Ordered:** net the BOM against owned stock and pack sizes, and pin the
+  STEP's SHA-256 to the order.
+
+Record the results under `dfm_manufacturing` in the audit manifest below.
+
 ### Red-team design review (before fabrication or procurement)
 Static `0.0 mm³` interference and valid STEPs only prove parked boxes do not
 overlap; they do not prove a machine can power up, touch the workpiece, change
@@ -172,9 +193,10 @@ plus `python3 <this skill>/tools/red_team_audit.py <audit.json>`:
   and destination, not just forbidden collisions.
 - Diff fixed welded/machined datums across all SKUs so generators never shift
   welded steel per SKU instead of using removable adapters.
-- Check cold power-up / fieldbus bootstrap deadlocks, sensor physics across
-  SKUs, gravity/gripper E-stop fail-safe states, bolt-socket access, deck cable
-  penetrations, and post-audit cabinet capacity.
+- Check cold power-up / fieldbus bootstrap deadlocks, drive outputs at boot,
+  sensor physics across SKUs, gravity/gripper rest states on E-stop and air
+  loss, bolt-socket access, deck cable penetrations, flex-rated cables on
+  moving axes, and post-audit cabinet capacity.
 - Save the review in the consuming project (`docs/design-review-rNNN.md`) and
   put a `HOLD` banner in the CAD guide until every `P0` is closed.
 
@@ -232,23 +254,45 @@ apart from what a vendor receives, and gate every RFQ or order bundle through
   SPM → check catalog thermal and cycle-rate limits.
 - An internal pricing memo ships with the vendor RFQ → it shared the bundle's
   filename glob prefix; run `tools/check_vendor_release.py` on the bundle.
+- A printed bearing ledge has strands across the bore → supports were off over
+  an annular ceiling; gate `enable_support=0` on the overhang audit.
+- Fiber-filled walls and chamfers come out starved → the fibers clog at 0.10 mm
+  layers; use 0.16–0.20 mm layers and a hardened nozzle.
+- A printed lug splits along its layers → clamp preload or bending pulled them
+  apart; print it on its side, or carry the load in a through-bolt and metal.
+- A boss comes out loose or missing → the check was `len(Solids) >= 1`, or
+  `cleaned_solid()` dropped it; require exactly one solid before cleanup.
+- A cylinder will not go into its finished weldment → both ends of the pocket
+  were welded; bolt one on, and test the insertion path.
+- A bent-fold stop sits a millimetre out → every bend adds ±0.38 mm and ±1°;
+  use an adjustable stop or machine the face after welding.
+- Jaws open but never close → nothing drives the return, or the O-ring is slack
+  at rest (`free_id >= groove_od`).
+- The clash sweep passes, then a fitting hits the frame → fittings, switches or
+  cables were left out of the sweep.
+- A valve fires at power-up → the drive output kept its factory Ready/Fault
+  mapping; remap or mask it before connecting the valve.
+- A check fails and the job carries on → `freecadcmd` exited `0` after the
+  exception; end the macro with `run()` from `reference/verification.md`.
+- An order arrives for parts already on the shelf → the BOM was not netted
+  against owned stock and pack sizes.
 
 ## Bundled references
 - `reference/repo-layout.md` — folder conventions
 - `reference/industrial-electrical-svg.md` — industrial machine power/control topology, layered SVG reviews and verification
-- `reference/red-team-review.md` — two-track adversarial review (phantom motion, power-up deadlocks, SKU drift, E-stop fail-safe states) + `tools/red_team_audit.py`
+- `reference/red-team-review.md` — two-track adversarial review (phantom motion, power-up deadlocks, SKU drift, E-stop fail-safe states, manufacturing gates) + `tools/red_team_audit.py`
 - `reference/envelope-exports.md` — lightweight machine/site STEP, layered floor-plan DXF, flow datums and containment checks
 - `reference/output-convention.md` — output/<family>/<SKU>/<rev>/, cad-manifest.json, hybrid git policy
 - `reference/config-schema.md` — YAML/PARAMS/spreadsheet conventions, idempotent writers
 - `reference/freecad-headless.md` — freecadcmd, saving, visibility, STEP I/O, spreadsheets, rendering
 - `reference/occ-workarounds.md` — battle-tested fixes for OCC/FreeCAD edge cases
-- `reference/verification.md` — check patterns with code, incl. lifecycle sweeps, positive-control clash, per-feature support, BOM reconciliation
+- `reference/verification.md` — check patterns with code, incl. one-solid, print-support gate, insertion path, lifecycle sweeps, positive-control clash, per-feature support, BOM reconciliation
 - `reference/fem-verification.md` — real-STEP FEM: meshing the exported solid, load paths, centroid-moment checks
 - `reference/visual-comparison-explorer.md` — diagnostic six-view renders and standalone HTML evolution explorers
 - `reference/multi-agent-cad-workflow.md` — file ownership, hash-pinned handoffs, cross-provider adversarial review
 - `reference/procurement-and-decisions.md` — decision logs, restricted catalogs, vendor confidentiality gate + `tools/check_vendor_release.py`
 - `reference/screenshot-archive.md` — one shared bucket for review screenshots: when to archive, naming, commands, settings
-- `reference/dfm-checklist.md` — sheet metal, casting, machined, printed
+- `reference/dfm-checklist.md` — release gate per process: 3D printing, casting, sheet metal, milling, turning, gears, mechanisms, pneumatics and wiring, ordering
 - `templates/` — generator skeleton, config example, verify macro, run script (run `templates/run.sh` to see a PASS)
 - `examples/stator-jig/` — trimmed real example (stator YAML → arbor)
 - `blog/cad-as-config.md` — the long-form write-up

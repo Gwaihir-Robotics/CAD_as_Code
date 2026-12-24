@@ -53,7 +53,7 @@ Part.export([obj], out_path)                     # or shape.exportStep(path)
 ```
 - Multi-solid vendor parts: create one `Part::Feature` per solid inside a
   `App::DocumentObjectGroup`; place with `feat.Placement = pose.multiply(feat.Placement)`.
-- Round-trip check: `Part.read(out).Solids` non-empty and volume matches.
+- Round-trip check: `back = Part.read(out); assert len(back.Solids) == 1 and back.isValid()` for single fabricated parts (vendor assemblies may intentionally carry multiple solids — assert the expected count).
 
 ## Measuring vendor geometry
 ```python

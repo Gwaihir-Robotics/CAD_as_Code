@@ -10,6 +10,8 @@ Catches recurring design-review blockers before fabrication or procurement:
   6. Cabinet wire-entry, enclosure-access, and deck-penetration gaps
   7. Lifecycle clashes, BOM/CAD discrepancies, spring sizing, local support
      and finite element model integrity (optional tooling checks)
+  8. Print supports and layers, assembly paths, bent-fold stops, discarded
+     envelopes, elastomer returns and order netting (optional dfm_manufacturing)
 
 Standard library only. Reads JSON or JSON-flow YAML (whole-line '#' comments).
 
@@ -22,6 +24,7 @@ from __future__ import annotations
 import argparse
 from decimal import Decimal
 import json
+import math
 from pathlib import Path
 import sys
 from typing import Any, Callable
@@ -31,6 +34,8 @@ PLACEHOLDER_STATUSES = {"placeholder", "envelope", "allowance", "concept", "prov
 SAFE_VERTICAL_ELECTRIC = {"holding_brake", "self_locking_screw", "counterbalanced"}
 SAFE_VERTICAL_PNEUMATIC = {"rod_lock", "pilot_check_valve", "spring_retract_safe", "mechanical_latch"}
 SAFE_GRIPPER_RETENTION = {"spring_closed", "self_locking", "separate_hold_zone", "detented_with_check"}
+MAX_UNSUPPORTED_FLAT_MM2 = 20.0
+MIN_FIBER_LAYER_MM = 0.16
 
 
 def load_spec(path: Path) -> dict[str, Any]:
@@ -168,6 +173,120 @@ def _audit_tooling(spec: dict[str, Any], add: AddFinding) -> None:
             add("P1", "fem_lower_bound_support", name, "Lower-bound support case was not checked.")
         if model.get("mesh_converged") is False:
             add("P1", "fem_mesh_convergence", name, "Mesh convergence was not demonstrated.")
+
+
+class _Evidence:
+    """One dfm_manufacturing row. Remembers every value it was asked for and could
+    not read, so a misspelled field or a slicer's "0" cannot pass as a clean check."""
+
+    def __init__(self, data: dict[str, Any], fallback_name: str) -> None:
+        self.data = data
+        self.name = str(data.get("name") or data.get("id") or fallback_name)
+        self.unreadable: list[str] = []
+
+    def flag(self, key: str) -> bool | None:
+        value = self.data.get(key)
+        if isinstance(value, bool):
+            return value
+        self.unreadable.append(key)
+        return None
+
+    def number(self, key: str, default: float | None = None) -> float | None:
+        value = self.data.get(key, default)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+            return value
+        self.unreadable.append(key)
+        return default
+
+
+def _check_print_part(row: _Evidence, add: AddFinding) -> None:
+    supports = row.flag("supports_enabled")
+    flat = row.number("flat_ceiling_off_bed_mm2")
+    limit = row.number("max_unsupported_flat_mm2", MAX_UNSUPPORTED_FLAT_MM2)
+    if supports is False and flat is None:
+        add("P0", "print_flat_ceiling", row.name,
+            "Supports are off and the flat ceiling off the bed was never measured; run the overhang audit.")
+    elif supports is not True and flat is not None and flat > limit:
+        add("P0", "print_flat_ceiling", row.name,
+            f"Supports are {'off' if supports is False else 'not confirmed on'} with {flat:g} mm^2 "
+            f"of flat ceiling off the bed (> {limit:g} mm^2 allowed).")
+    if row.flag("fiber_filled"):
+        layer = row.number("layer_height_mm")
+        if layer is not None and layer < MIN_FIBER_LAYER_MM:
+            add("P0", "print_fiber_layer_height", row.name,
+                f"Fiber-filled layers of {layer:g} mm clog and under-extrude (need >= {MIN_FIBER_LAYER_MM:g} mm).")
+    solids = row.number("solids_count")
+    if solids is not None and solids != 1:
+        add("P0", "print_solid_count", row.name, f"One fabricated part has {solids:g} solids (must be exactly 1).")
+    if row.flag("z_layer_tension_or_bending"):
+        add("P1", "print_layer_load", row.name,
+            "Tension or bending pulls the printed layers apart; reorient the part or carry the load in metal.")
+
+
+def _check_assembly_path(row: _Evidence, add: AddFinding) -> None:
+    clearance = row.number("entry_clearance_mm")
+    if clearance is not None and clearance <= 0:
+        add("P0", "assembly_entry_clearance", row.name,
+            f"Entry clearance is {clearance:g} mm (must be positive); the part cannot reach its seat.")
+    if row.flag("trapped_between_welds"):
+        add("P0", "assembly_trapped", row.name,
+            "Part is trapped between welded ends; bolt one end so it can go in and come out.")
+
+
+def _check_bend_datum(row: _Evidence, add: AddFinding) -> None:
+    if row.flag("uses_unadjusted_bend_as_stop"):
+        required, stack = row.number("required_tol_mm"), row.number("bend_stack_mm")
+        if required is not None and stack is not None and required < stack:
+            add("P0", "bend_used_as_stop", row.name,
+                f"Unadjusted bend stacks to ±{stack:g} mm but must hold ±{required:g} mm; "
+                "add an adjustable stop or machine the face after forming.")
+
+
+def _check_envelope(row: _Evidence, add: AddFinding) -> None:
+    if row.flag("fitting_envelopes_discarded"):
+        moving = row.flag("moving_axis")
+        add("P0" if moving else "P1", "envelope_discarded", row.name,
+            f"Fitting, switch or cable envelopes were left out of the clash sweep{' of a moving axis' if moving else ''}.")
+
+
+def _check_elastomer(row: _Evidence, add: AddFinding) -> None:
+    if row.flag("provides_return_force"):
+        free_id, groove_od = row.number("free_id_mm"), row.number("groove_od_mm")
+        if free_id is not None and groove_od is not None and free_id >= groove_od:
+            add("P0", "elastomer_return_force", row.name,
+                f"Free ID {free_id:g} mm is not smaller than the {groove_od:g} mm groove, so it gives no return force.")
+
+
+def _check_order_netting(row: _Evidence, add: AddFinding) -> None:
+    if row.flag("netted_against_owned_stock") is False:
+        add("P1", "order_not_netted", row.name, "Order was not netted against owned stock and pack quantities.")
+
+
+MANUFACTURING_CHECKS: dict[str, Callable[[_Evidence, AddFinding], None]] = {
+    "print_parts": _check_print_part,
+    "assembly_paths": _check_assembly_path,
+    "sheet_metal_datums": _check_bend_datum,
+    "envelope_checks": _check_envelope,
+    "elastomers": _check_elastomer,
+    "procurement_netting": _check_order_netting,
+}
+
+
+def _audit_manufacturing(dfm: dict[str, Any], add: AddFinding) -> None:
+    for section, entries in dfm.items():
+        check = MANUFACTURING_CHECKS.get(section)
+        if check is None:
+            if not isinstance(entries, str):  # plain text is a note, anything else expected a check
+                add("P1", "dfm_unknown_section", section,
+                    f"Nothing checks '{section}'. Expected one of {sorted(MANUFACTURING_CHECKS)}.")
+            continue
+        rows = [entries] if isinstance(entries, dict) else entries or []
+        for index, data in enumerate(rows):
+            row = _Evidence(data, f"{section}[{index}]")
+            check(row, add)
+            if row.unreadable:
+                add("P1", "dfm_evidence_missing", row.name,
+                    f"Not checked, missing or wrong type in {section}: {', '.join(row.unreadable)}.")
 
 
 def audit(spec: dict[str, Any], release_gate: bool = False) -> dict[str, Any]:
@@ -359,6 +478,7 @@ def audit(spec: dict[str, Any], release_gate: bool = False) -> dict[str, Any]:
                 f"Deck utility penetration area ({float(deck_area):.0f} mm^2) is below required cable/hose area ({float(req_area):.0f} mm^2).")
 
     _audit_tooling(spec, add)
+    _audit_manufacturing(spec.get("dfm_manufacturing") or {}, add)
 
     counts = {sev: sum(1 for f in findings if f["severity"] == sev) for sev in ("P0", "P1", "P2")}
     verdict = "HOLD" if counts["P0"] > 0 else "PASS"

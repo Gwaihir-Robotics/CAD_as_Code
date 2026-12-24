@@ -3,6 +3,24 @@
 Print numbers. A generator that ends with `residual 0.000` is trustworthy; one
 that ends with "done" is not.
 
+## Stop the job when a check fails
+`freecadcmd` exits `0` after an uncaught exception or a failed `assert`
+(measured on 1.1.3), so `freecadcmd prep.FCMacro && slice` goes on to slice a
+part that just failed. End every macro with `run()`, so that any failed check
+below prints its reason and exits `1`:
+```python
+def refuse(name, reason):
+    print("RESULT FAIL %s: %s" % (name, reason)); sys.stdout.flush()
+    if App.GuiUp: raise RuntimeError(reason)       # in the GUI, sys.exit would close FreeCAD
+    sys.exit(1)
+
+def run(main, name):                               # last line of the macro: run(main, "bracket")
+    try: main()
+    except Exception as e: traceback.print_exc(); refuse(name, repr(e))
+```
+Call `refuse()` directly where a check guards a print, an export or an order, so
+the log says in words why it stopped.
+
 ## Boolean residual (did the cut actually remove the cutter?)
 ```python
 res = tool.common(plate).Volume
@@ -49,10 +67,26 @@ all SKUs. For full multi-axis / electrical release checks (phantom motion,
 fieldbus bootstrap deadlocks, E-stop fail-safe states), run the
 [red-team review](red-team-review.md) and `tools/red_team_audit.py`.
 
+## One fabricated part is exactly one solid
+`if shape.Solids:` and `len(shape.Solids) >= 1` both pass a bracket whose boss
+missed it by 0.01 mm. The slicer then prints a loose piece, and the vendor
+quotes two parts.
+```python
+def one_solid(name, shape):
+    vols = [round(s.Volume, 1) for s in shape.Solids]
+    print("%-20s solids %d  valid %s" % (name, len(vols), shape.isValid()))
+    if len(vols) != 1 or not shape.isValid():
+        refuse(name, "expected 1 valid solid, got volumes %s mm^3" % vols)
+    return shape.Solids[0]
+```
+Call it on the raw boolean result, **before** `cleaned_solid()`
+([occ-workarounds.md](occ-workarounds.md) #5). That helper keeps the largest
+solid and drops the loose one without saying so.
+
 ## STEP round-trip
 ```python
-back = Part.read(step_path)
-assert back.Solids and abs(back.Volume - solid.Volume) < 1e-3
+back = one_solid(name, Part.read(step_path))
+assert abs(back.Volume - solid.Volume) < 1e-3
 ```
 
 ## Mass/volume sanity
@@ -198,7 +232,110 @@ straight socket cylinder hits, and any hole that lands in a brittle material
 (tungsten carbide, ceramic, through-hardened inserts). A tapped hole in carbide
 is a redesign, not a note.
 
+## Overhang audit and print-support gate
+Every print-prep script runs this on the shape **as posed for the printer**, and
+refuses `enable_support=0` over a flat ceiling:
+```python
+def overhang_audit(shape, limit_deg=45.0, flat_deg=10.0, bed_tol=0.05):
+    """Downward areas in the print pose, mm^2. Flat ceiling = within flat_deg of horizontal."""
+    mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.03, AngularDeflection=0.15, Relative=False)
+    over, flat = (-math.cos(math.radians(a)) for a in (limit_deg, flat_deg))
+    bed_z = mesh.BoundBox.ZMin + bed_tol
+    out = dict(bed_contact_mm2=0.0, overhang_off_bed_mm2=0.0, flat_ceiling_off_bed_mm2=0.0)
+    for f in mesh.Facets:
+        if f.Normal.z > over: continue                           # faces up, or steep enough to print
+        if max(p[2] for p in f.Points) <= bed_z: out["bed_contact_mm2"] += f.Area; continue
+        out["overhang_off_bed_mm2"] += f.Area
+        if f.Normal.z < flat: out["flat_ceiling_off_bed_mm2"] += f.Area
+    out["annular_ledges"] = sum(1 for f in shape.Faces if f.Surface.TypeId == "Part::GeomPlane"
+        and len(f.Wires) > 1 and f.normalAt(0, 0).z < flat and f.BoundBox.ZMin > bed_z)
+    return out
+
+def support_gate(name, shape, enable_support, max_flat_mm2=20.0):
+    audit = overhang_audit(shape)
+    supports = str(enable_support) in ("1", "True")              # slicers store "0", and bool("0") is True
+    limit = 0.0 if audit["annular_ledges"] else max_flat_mm2     # a ring has no two ends to bridge between
+    flat = audit["flat_ceiling_off_bed_mm2"]
+    print("%-20s flat ceiling %.1f mm^2 (limit %.1f)  supports %s" % (name, flat, limit, supports))
+    if not supports and flat > limit:
+        refuse(name, "enable_support=0 with %.1f mm^2 of flat ceiling off the bed" % flat)
+    return dict(audit, name=name, supports_enabled=supports, max_unsupported_flat_mm2=limit)
+```
+- The returned dict is a `print_parts` row for the
+  [audit manifest](red-team-review.md#automated-pre-check-tool). Add
+  `solids_count`, `fiber_filled`, `layer_height_mm` and
+  `z_layer_tension_or_bending`.
+- A facet is bed contact only when all three corners touch the bed. Testing one
+  corner hides a shallow ramp that starts on the bed.
+- The crown of a horizontal bore counts as ceiling. Support it, give it a
+  teardrop, or raise the limit for that part once a print has proved it.
+- A staging script without FreeCAD reads the row from the print manifest, and
+  refuses to stage a part that has none.
+
+## Insertion path (can it be assembled?)
+Zero interference in the finished pose does not mean the part can get there.
+Test each bearing, spring, cylinder and insert against what is already
+permanent when it goes in: welded shelves count, bolted caps do not.
+```python
+def passage_id(fixed, seat, out_dir, reach, hi):
+    """Largest straight pin that travels between the seat and the outside, mm."""
+    lo = 0.0
+    while hi - lo > 0.002:
+        mid = (lo + hi) / 2
+        pin = Part.makeCylinder(mid / 2, reach, seat, out_dir)
+        lo, hi = (lo, mid) if clash_mm3(pin, fixed) > 1e-6 else (mid, hi)
+    return lo
+
+def blocked_at(part, fixed, out_dir, travel, step):
+    """Back the installed part out. First blocked distance in mm, or None if it comes free."""
+    for s in frange(0, travel, step):
+        p = part.copy(); p.translate(Vector(out_dir) * s)
+        if clash_mm3(p, fixed) > 1e-3: return s
+    return None
+
+entry = passage_id(housing, seat, out_dir, reach, hi=2 * inserted_od) - inserted_od
+trapped = all(blocked_at(cylinder, welded, d, travel, step) is not None for d in open_dirs)
+print("entry clearance %.2f mm  trapped between welds %s" % (entry, trapped))
+if entry <= 0 or trapped: refuse(name, "cannot be assembled")
+```
+- Keep `step` below the thinnest flange on the part plus the thinnest lip it
+  passes, or the sweep steps over the clash.
+- For a press fit, start the pin just above the seat. The seat is meant to
+  interfere; the way in is not.
+- Blocked in every direction means one welded end has to become a bolted one.
+- Record both values as an `assembly_paths` row.
+
+## Secondary-op holes, countersink walls and elastomer stretch
+A laser blank leaves out what the laser cannot cut. Each missing hole has to
+come back as a listed operation, and a countersink must keep metal around it:
+```python
+def holes(shape):                                                # same key as the expected-hole audit
+    return {(round(f.Surface.Center.x, 1), round(f.Surface.Center.y, 1), round(2 * f.Surface.Radius, 1))
+            for f in shape.Faces if f.Surface.TypeId == "Part::GeomCylinder"}
+
+missing = holes(finished) - holes(blank) - {(op["x"], op["y"], op["drill_dia"]) for op in secondary_ops}
+if missing: refuse(name, "no laser hole and no listed op for %s" % sorted(missing))
+
+face = max((f for f in blank.Faces if f.Surface.TypeId == "Part::GeomPlane"), key=lambda f: f.Area)
+for op in (o for o in secondary_ops if o.get("csk_dia")):        # blank lies flat in XY
+    p = Vector(op["x"], op["y"], face.CenterOfMass.z)
+    cuts = [w for w in face.Wires if w.isSame(face.OuterWire) or (w.CenterOfMass - p).Length > 0.1]
+    wall = Part.Vertex(p).distToShape(Part.Compound(cuts))[0] - op["csk_dia"] / 2
+    print("csk D%.1f at (%.1f,%.1f) edge wall %.2f mm" % (op["csk_dia"], op["x"], op["y"], wall))
+    if wall < 1.0: refuse(name, "countersink wall %.2f mm < 1.0" % wall)
+```
+An O-ring or band returns a mechanism only while it is stretched. Check it at
+the smallest groove diameter in the stroke, where the pull is weakest, and at
+the largest against the compound's stretch limit:
+```python
+rest, full = (100.0 * (d - free_id) / free_id for d in (groove_od_rest, groove_od_full))
+print("O-ring stretch %.1f%% at rest, %.1f%% at full travel" % (rest, full))
+if rest <= 0: refuse(name, "free ID %.1f is loose on the %.1f groove: no return force" % (free_id, groove_od_rest))
+if full > max_stretch_pct: refuse(name, "over-stretched at %.1f%%" % full)
+```
+
 ## Where checks live
 At the end of `main()` in the generator (always run) plus optional
-`tools/verify_*.py` for slower checks (STEP round-trip on every part). Fail
-loudly (`App.Console.PrintWarning`/`PrintError`), never silently.
+`tools/verify_*.py` for slower checks (STEP round-trip on every part). Print-prep
+and staging scripts run the support gate before they write a slicer project.
+Fail loudly (`App.Console.PrintWarning`/`PrintError`), never silently.

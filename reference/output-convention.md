@@ -53,6 +53,13 @@ the reproducibility contract; it is what lets `output/` be gitignored.
   copying from the current `rNNN` (a `tools/export.sh` or the generator's
   `--export` switch), never by hand-editing.
 - Commit `configs/` and `macros/` always; a PR's real diff is there.
+- **Commit in logical slices** — group commits by concern (config/generator
+  source, tests/checks, curated `exports/`/visuals, and docs/reviews) rather
+  than bundling everything into one commit. Separate unrelated pre-existing
+  uncommitted edits into their own commit instead of mixing them in.
+- **Push proactively** once checks pass (`git push origin <branch>`) without
+  waiting to be asked, unless the user requested local-only work or a read-only
+  audit. Never force-push; report committed SHAs and the pushed branch.
 - If a collaborator must see history of geometry, diff the STEP in
   `exports/` or re-generate the old rev from the old config commit.
 

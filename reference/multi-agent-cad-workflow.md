@@ -73,7 +73,7 @@ frozen, hashed artifacts:
 | **2. Variant build & audit** | Parallel headless CAD generation across variants/SKUs, manifest emission, deterministic geometry & hole audits, STEP-meshed FEM checks | All variants emit `cad-manifest.json` with SHA-256 hashes; checks pass or report explicit numeric deltas |
 | **3. Cross-provider red-team** | Independent reviewer from a different model family reopens saved `FCStd`/STEP read-only, runs `/tmp` probes, reconciles claims | Structured verdict issued (`GO` / `CONDITIONAL_RFQ_HOLD_FAB` / `REDESIGN`); false builder claims documented |
 | **4. Visuals & archive** | Single-instance GUI 6-view renders, comparison sheets, standalone HTML evolution explorer, `screenshot_archive.py` upload | Visuals inspected; review frames archived; explorer tabs match final metrics |
-| **5. Commit** | Stage source macros, configs, tests, docs, curated `exports/`, and decision log updates; run confidentiality gate if vendor files changed | Clean `git status` with zero gitignored `output/` or scratch artifacts |
+| **5. Commit & push** | Make logical commits by concern (config/generator source, tests/checks, curated `exports/`/visuals, and docs/reviews); run confidentiality gate if vendor files changed; push to the active branch's remote without waiting to be asked (unless local-only/read-only) | Clean `git status`, zero gitignored `output/` or scratch artifacts, branch pushed, and SHAs reported |
 
 Do not start Wave 4 renders on geometry that failed Wave 3 `P0` checks unless
 the render explicitly documents the defect for the red-team report.

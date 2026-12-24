@@ -223,10 +223,25 @@ apart from what a vendor receives, and gate every RFQ or order bundle through
 `python3 <this skill>/tools/check_vendor_release.py`. Read
 [reference/procurement-and-decisions.md](reference/procurement-and-decisions.md).
 
-### 5. Commit
-- `output/` is gitignored (reproducible via manifest sha); commit the curated
-  `exports/` (vendor bundles, latest STEP per part). Never hand-edit either.
-- Branch per feature. The PR is the config diff.
+### 5. Commit and push — proactively, in logical slices
+Do not wait for the user to remind you to commit or push finished work. Once
+checks pass at the end of a milestone, wave, or self-contained change:
+- **Split into logical commits** instead of one catch-all dump — separate
+  (1) config/generator/macro changes, (2) verification scripts/tests,
+  (3) curated `exports/` (vendor bundles, latest STEP per part, renders or
+  animations), and (4) design reviews/ADRs/docs so each commit tells a clean
+  story and is independently revertible.
+- **Keep `output/` out of Git:** `output/` is gitignored (reproducible via
+  manifest sha); only commit curated `exports/` and source. Never hand-edit
+  either. Run `tools/check_vendor_release.py` before committing vendor bundles,
+  check `git status` and file sizes so scratch artifacts or oversized files do
+  not slip in, and never sweep unrelated pre-existing uncommitted work into
+  the same commit without separating it cleanly.
+- **Push immediately after committing** to the active branch's remote
+  (`git push origin <branch>`), unless the user explicitly asked for local-only
+  work or a read-only audit. Never force-push or rewrite shared history; use
+  feature branches for project CAD changes (the PR is the config diff) and
+  report the committed SHAs and pushed branch in your reply.
 - Update memory with measured datums and any new workaround.
 
 ## Things that go wrong (recognise them fast)
